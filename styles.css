@@ -1,0 +1,190 @@
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #0b0e14;
+  --panel: #151a23;
+  --border: #252d3a;
+  --text: #e5e9f0;
+  --muted: #8993a4;
+  --green: #00c087;
+  --red: #f6465d;
+  --blue: #3861fb;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: Arial, sans-serif;
+  min-height: 100vh;
+}
+
+header {
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+h2 {
+  font-size: 21px;
+  color: #fff;
+}
+
+select,
+input,
+button {
+  background: #202735;
+  color: var(--text);
+  border: 1px solid #354052;
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 14px;
+  outline: none;
+}
+
+input {
+  min-width: 110px;
+}
+
+button {
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+button:hover {
+  background: #303c50;
+}
+
+button.primary {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: white;
+}
+
+.status {
+  color: var(--green);
+  font-size: 12px;
+}
+
+main {
+  padding: 16px;
+  max-width: 1600px;
+  margin: auto;
+}
+
+.info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  padding: 14px;
+  margin-bottom: 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.info span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#pair {
+  font-weight: bold;
+  color: white;
+}
+
+#price {
+  font-size: 20px;
+  font-weight: bold;
+}
+
+#change {
+  font-weight: bold;
+}
+
+#chart {
+  width: 100%;
+  height: 480px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+#rsi {
+  width: 100%;
+  height: 150px;
+  margin-top: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+  margin-top: 14px;
+}
+
+.tools,
+.indicators {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+footer {
+  text-align: center;
+  padding: 20px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 600px) {
+  header {
+    padding: 12px;
+  }
+
+  h2 {
+    width: 100%;
+  }
+
+  main {
+    padding: 8px;
+  }
+
+  .info {
+    gap: 12px;
+    padding: 10px;
+  }
+
+  #chart {
+    height: 380px;
+  }
+
+  #rsi {
+    height: 130px;
+  }
+
+  select,
+  input,
+  button {
+    padding: 9px;
+    font-size: 12px;
+  }
+}
