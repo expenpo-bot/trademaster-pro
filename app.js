@@ -1,24 +1,30 @@
 
-const $ = (id) => document.getElementById(id);
+const $ = id => document.getElementById(id);
 
-let chart;
-let candleSeries;
-let rsiSeries;
+let chart, candleSeries, rsiChart, rsiSeries;
 let candles = [];
 let socket = null;
 let emaSeries = {};
+let reconnectTimer = null;
+let restTimer = null;
+let reconnectAttempts = 0;
+let generation = 0;
+
 let currentSymbol = "BTCUSDT";
 let currentInterval = "15m";
 let currentMarket = "futures";
 
-function endpoint() {
+const MAX_CANDLES = 500;
+
+function apiURL() {
   return currentMarket === "spot"
     ? "https://api.binance.com/api/v3/klines"
     : "https://fapi.binance.com/fapi/v1/klines";
 }
 
-function websocketURL() {
+function socketURL() {
   const stream = `${currentSymbol.toLowerCase()}@kline_${currentInterval}`;
+
   return currentMarket === "spot"
     ? `wss://stream.binance.com:9443/ws/${stream}`
     : `wss://fstream.binance.com/ws/${stream}`;
@@ -28,9 +34,15 @@ function setStatus(message) {
   $("status").textContent = message;
 }
 
-function createChart() {
+function createCharts() {
+  if (chart) chart.remove();
+  if (rsiChart) rsiChart.remove();
+
   const chartElement = $("chart");
+  const rsiElement = $("rsi");
+
   chartElement.innerHTML = "";
+  rsiElement.innerHTML = "";
 
   chart = LightweightCharts.createChart(chartElement, {
     width: chartElement.clientWidth,
@@ -43,16 +55,12 @@ function createChart() {
       vertLines: { color: "#263244" },
       horzLines: { color: "#263244" }
     },
-    rightPriceScale: {
+    timeScale: {
+      timeVisible: true,
       borderColor: "#374151"
     },
-    timeScale: {
-      borderColor: "#374151",
-      timeVisible: true,
-      secondsVisible: false
-    },
-    crosshair: {
-      mode: LightweightCharts.CrosshairMode.Normal
+    rightPriceScale: {
+      borderColor: "#374151"
     }
   });
 
@@ -68,10 +76,7 @@ function createChart() {
     }
   );
 
-  const rsiElement = $("rsi");
-  rsiElement.innerHTML = "";
-
-  const rsiChart = LightweightCharts.createChart(rsiElement, {
+  rsiChart = LightweightCharts.createChart(rsiElement, {
     width: rsiElement.clientWidth,
     height: 160,
     layout: {
@@ -82,12 +87,7 @@ function createChart() {
       vertLines: { color: "#263244" },
       horzLines: { color: "#263244" }
     },
-    rightPriceScale: {
-      scaleMargins: { top: 0.1, bottom: 0.1 }
-    },
-    timeScale: {
-      visible: false
-    }
+    timeScale: { visible: false }
   });
 
   rsiSeries = rsiChart.addSeries(
@@ -111,15 +111,16 @@ function createChart() {
     lineStyle: LightweightCharts.LineStyle.Dashed
   });
 
-  window.addEventListener("resize", () => {
-    if (chart && chartElement.clientWidth) {
+  window.onresize = () => {
+    if (chart) {
       chart.applyOptions({ width: chartElement.clientWidth });
     }
-
-    if (rsiChart && rsiElement.clientWidth) {
+    if (rsiChart) {
       rsiChart.applyOptions({ width: rsiElement.clientWidth });
     }
-  });
+  };
+
+  emaSeries = {};
 }
 
 function calculateEMA(data, period) {
@@ -127,23 +128,21 @@ function calculateEMA(data, period) {
 
   const multiplier = 2 / (period + 1);
   let previous = data.slice(0, period)
-    .reduce((sum, candle) => sum + candle.close, 0) / period;
+    .reduce((sum, c) => sum + c.close, 0) / period;
 
-  const result = [];
+  const result = [{
+    time: data[period - 1].time,
+    value: previous
+  }];
 
-  for (let i = period - 1; i < data.length; i++) {
-    if (i === period - 1) {
-      result.push({
-        time: data[i].time,
-        value: previous
-      });
-    } else {
-      previous = (data[i].close - previous) * multiplier + previous;
-      result.push({
-        time: data[i].time,
-        value: previous
-      });
-    }
+  for (let i = period; i < data.length; i++) {
+    previous =
+      (data[i].close - previous) * multiplier + previous;
+
+    result.push({
+      time: data[i].time,
+      value: previous
+    });
   }
 
   return result;
@@ -152,38 +151,38 @@ function calculateEMA(data, period) {
 function calculateRSI(data, period = 14) {
   if (data.length <= period) return [];
 
-  let gains = 0;
-  let losses = 0;
+  let gain = 0;
+  let loss = 0;
 
   for (let i = 1; i <= period; i++) {
     const difference = data[i].close - data[i - 1].close;
-    gains += Math.max(difference, 0);
-    losses += Math.max(-difference, 0);
+    gain += Math.max(difference, 0);
+    loss += Math.max(-difference, 0);
   }
 
-  let averageGain = gains / period;
-  let averageLoss = losses / period;
+  let avgGain = gain / period;
+  let avgLoss = loss / period;
 
   const result = [];
 
   for (let i = period; i < data.length; i++) {
     if (i > period) {
       const difference = data[i].close - data[i - 1].close;
-      averageGain = (averageGain * (period - 1) + Math.max(difference, 0)) / period;
-      averageLoss = (averageLoss * (period - 1) + Math.max(-difference, 0)) / period;
+
+      avgGain =
+        (avgGain * (period - 1) + Math.max(difference, 0)) / period;
+
+      avgLoss =
+        (avgLoss * (period - 1) + Math.max(-difference, 0)) / period;
     }
 
-    const rs = averageLoss === 0
+    const value = avgLoss === 0
       ? 100
-      : averageGain / averageLoss;
-
-    const rsi = averageLoss === 0
-      ? 100
-      : 100 - (100 / (1 + rs));
+      : 100 - 100 / (1 + avgGain / avgLoss);
 
     result.push({
       time: data[i].time,
-      value: rsi
+      value
     });
   }
 
@@ -191,17 +190,19 @@ function calculateRSI(data, period = 14) {
 }
 
 function refreshIndicators() {
-  const rsiData = calculateRSI(candles);
-  rsiSeries.setData(rsiData);
+  if (!rsiSeries) return;
+
+  rsiSeries.setData(calculateRSI(candles));
 
   for (const period of Object.keys(emaSeries)) {
-    const series = emaSeries[period];
-    series.setData(calculateEMA(candles, Number(period)));
+    emaSeries[period].setData(
+      calculateEMA(candles, Number(period))
+    );
   }
 }
 
 function addEMA(period) {
-  if (emaSeries[period]) return;
+  if (emaSeries[period] || !chart) return;
 
   const colors = {
     20: "#f5c542",
@@ -214,81 +215,217 @@ function addEMA(period) {
     {
       color: colors[period],
       lineWidth: 2,
-      priceLineVisible: false,
-      lastValueVisible: true
+      priceLineVisible: false
     }
   );
 
-  emaSeries[period].setData(calculateEMA(candles, period));
+  emaSeries[period].setData(
+    calculateEMA(candles, period)
+  );
 }
 
 function clearEMA() {
-  for (const period of Object.keys(emaSeries)) {
-    chart.removeSeries(emaSeries[period]);
-  }
+  if (!chart) return;
+
+  Object.values(emaSeries).forEach(series => {
+    chart.removeSeries(series);
+  });
 
   emaSeries = {};
 }
 
-function updatePriceInfo(candle) {
-  $("price").textContent = Number(candle.close).toFixed(4);
+function updatePrice(candle) {
   $("pair").textContent = currentSymbol;
+  $("price").textContent = candle.close.toFixed(6);
 
   $("ohlc").textContent =
-    `O: ${candle.open}  H: ${candle.high}  L: ${candle.low}  C: ${candle.close}`;
+    `O: ${candle.open} H: ${candle.high} L: ${candle.low} C: ${candle.close}`;
+}
+
+function stopConnections() {
+  clearTimeout(reconnectTimer);
+  clearInterval(restTimer);
+
+  if (socket) {
+    const oldSocket = socket;
+    socket = null;
+    oldSocket.onclose = null;
+    oldSocket.onerror = null;
+    oldSocket.onmessage = null;
+    oldSocket.close();
+  }
+}
+
+async function loadHistoricalData() {
+  const url =
+    `${apiURL()}?symbol=${currentSymbol}&interval=${currentInterval}&limit=${MAX_CANDLES}`;
+
+  const response = await fetch(url);
+
+  if (!response.ok) {
+    throw new Error(`Binance API error: ${response.status}`);
+  }
+
+  const data = await response.json();
+
+  return data.map(item => ({
+    time: Math.floor(item[0] / 1000),
+    open: Number(item[1]),
+    high: Number(item[2]),
+    low: Number(item[3]),
+    close: Number(item[4])
+  }));
+}
+
+function updateCandle(candle) {
+  const last = candles[candles.length - 1];
+
+  if (last && last.time === candle.time) {
+    candles[candles.length - 1] = candle;
+  } else if (!last || candle.time > last.time) {
+    candles.push(candle);
+
+    if (candles.length > MAX_CANDLES) {
+      candles.shift();
+    }
+  } else {
+    return;
+  }
+
+  candleSeries.update(candle);
+  updatePrice(candle);
+  refreshIndicators();
+}
+
+async function backupPriceFetch(myGeneration) {
+  try {
+    const data = await loadHistoricalData();
+
+    if (myGeneration !== generation || !data.length) return;
+
+    const latest = data[data.length - 1];
+
+    updateCandle(latest);
+  } catch (error) {
+    console.warn("Backup price fetch failed:", error);
+  }
+}
+
+function startBackup(myGeneration) {
+  clearInterval(restTimer);
+
+  restTimer = setInterval(() => {
+    if (myGeneration === generation) {
+      backupPriceFetch(myGeneration);
+    }
+  }, 10000);
+}
+
+function connectWebSocket(myGeneration) {
+  if (myGeneration !== generation) return;
+
+  clearTimeout(reconnectTimer);
+
+  setStatus("Connecting live data...");
+
+  const newSocket = new WebSocket(socketURL());
+  socket = newSocket;
+
+  newSocket.onopen = () => {
+    if (myGeneration !== generation) {
+      newSocket.close();
+      return;
+    }
+
+    reconnectAttempts = 0;
+    setStatus("Live ●");
+  };
+
+  newSocket.onmessage = event => {
+    if (myGeneration !== generation) return;
+
+    try {
+      const message = JSON.parse(event.data);
+      const kline = message.k;
+
+      if (!kline) return;
+
+      updateCandle({
+        time: Math.floor(kline.t / 1000),
+        open: Number(kline.o),
+        high: Number(kline.h),
+        low: Number(kline.l),
+        close: Number(kline.c)
+      });
+    } catch (error) {
+      console.error("Live data error:", error);
+    }
+  };
+
+  newSocket.onerror = () => {
+    if (myGeneration === generation) {
+      setStatus("Connection problem - retrying");
+    }
+  };
+
+  newSocket.onclose = () => {
+    if (myGeneration !== generation) return;
+
+    setStatus("Disconnected - reconnecting...");
+
+    reconnectAttempts++;
+
+    const delay = Math.min(
+      1000 * Math.pow(2, reconnectAttempts),
+      30000
+    );
+
+    backupPriceFetch(myGeneration);
+
+    reconnectTimer = setTimeout(() => {
+      connectWebSocket(myGeneration);
+    }, delay);
+  };
 }
 
 async function loadChart() {
-  currentSymbol = $("symbol").value.trim().toUpperCase();
-  currentInterval = $("tf").value;
-  currentMarket = $("market").value;
+  const symbol = $("symbol").value.trim().toUpperCase();
 
-  if (!/^[A-Z0-9]{5,20}$/.test(currentSymbol)) {
+  if (!/^[A-Z0-9]{5,20}$/.test(symbol)) {
     setStatus("Invalid symbol");
     return;
   }
 
-  if (socket) {
-    socket.close();
-    socket = null;
-  }
+  generation++;
+  const myGeneration = generation;
 
-  clearEMA();
+  stopConnections();
 
-  setStatus("Loading market data...");
+  currentSymbol = symbol;
+  currentInterval = $("tf").value;
+  currentMarket = $("market").value;
+
   $("loadBtn").disabled = true;
+  setStatus("Loading Binance data...");
 
   try {
-    const url =
-      `${endpoint()}?symbol=${currentSymbol}&interval=${currentInterval}&limit=500`;
+    candles = await loadHistoricalData();
 
-    const response = await fetch(url);
+    if (myGeneration !== generation) return;
 
-    if (!response.ok) {
-      throw new Error("Binance API error. Check symbol or market.");
-    }
+    createCharts();
 
-    const data = await response.json();
-
-    candles = data.map(item => ({
-      time: Math.floor(item[0] / 1000),
-      open: Number(item[1]),
-      high: Number(item[2]),
-      low: Number(item[3]),
-      close: Number(item[4])
-    }));
-
-    createChart();
     candleSeries.setData(candles);
     refreshIndicators();
 
     if (candles.length) {
-      updatePriceInfo(candles[candles.length - 1]);
+      updatePrice(candles[candles.length - 1]);
       chart.timeScale().fitContent();
     }
 
-    connectWebSocket();
-    setStatus("Live data connected");
+    startBackup(myGeneration);
+    connectWebSocket(myGeneration);
+
   } catch (error) {
     console.error(error);
     setStatus(error.message);
@@ -297,55 +434,9 @@ async function loadChart() {
   }
 }
 
-function connectWebSocket() {
-  if (socket) socket.close();
-
-  socket = new WebSocket(websocketURL());
-
-  socket.onopen = () => {
-    setStatus("Live");
-  };
-
-  socket.onmessage = (event) => {
-    const message = JSON.parse(event.data);
-    const kline = message.k;
-
-    if (!kline) return;
-
-    const candle = {
-      time: Math.floor(kline.t / 1000),
-      open: Number(kline.o),
-      high: Number(kline.h),
-      low: Number(kline.l),
-      close: Number(kline.c)
-    };
-
-    const last = candles[candles.length - 1];
-
-    if (last && last.time === candle.time) {
-      candles[candles.length - 1] = candle;
-    } else {
-      candles.push(candle);
-      if (candles.length > 1000) candles.shift();
-    }
-
-    candleSeries.update(candle);
-    updatePriceInfo(candle);
-    refreshIndicators();
-  };
-
-  socket.onerror = () => {
-    setStatus("WebSocket error");
-  };
-
-  socket.onclose = () => {
-    setStatus("Connection closed");
-  };
-}
-
 $("loadBtn").addEventListener("click", loadChart);
 
-$("symbol").addEventListener("keydown", (event) => {
+$("symbol").addEventListener("keydown", event => {
   if (event.key === "Enter") loadChart();
 });
 
