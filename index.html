@@ -5,363 +5,65 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TradeMaster Pro</title>
-<script src="https://unpkg.com/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js"></script>
-<style>
-*{box-sizing:border-box}
-body{margin:0;background:#0b1220;color:#e5edf8;font-family:Arial,sans-serif}
-header{padding:14px;background:#111b2c;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-h2{margin:0;color:#68a0ff}
-select,input,button{background:#1b2940;color:white;border:1px solid #344762;padding:10px;border-radius:6px}
-button{cursor:pointer}
-button.primary{background:#2865d8}
-.status{font-size:12px;color:#16c784}
-main{padding:12px}
-.info{display:flex;justify-content:space-between;flex-wrap:wrap;padding:12px 0}
-#chart{height:55vh;min-height:320px}
-#rsi{height:150px}
-.panel{background:#111b2c;border:1px solid #25334a;border-radius:8px;padding:10px;margin-bottom:12px}
-.tools{display:flex;gap:8px;flex-wrap:wrap}
-.indicators{display:flex;gap:8px;flex-wrap:wrap}
-footer{text-align:center;color:#8192aa;padding:20px;font-size:12px}
-@media(max-width:600px){
-header{gap:6px}
-header input{width:105px}
-#chart{height:48vh}
-}
-</style>
-</head>
-<body>
 
-<header>
-<h2>TradeMaster Pro</h2>
-<select id="market">
-<option value="futures">Futures</option>
-<option value="spot">Spot</option>
-</select>
-<input id="symbol" value="BTCUSDT">
-<select id="tf">
-<option>1m</option>
-<option>5m</option>
-<option selected>15m</option>
-<option>30m</option>
-<option>1h</option>
-<option>4h</option>
-<option>1d</option>
-<option>1w</option>
-</select>
-<button class="primary" onclick="loadChart()">LOAD</button>
-<span class="status" id="status">Connecting...</span>
+<link rel="stylesheet" href="styles.css">
+<script src="https://unpkg.com/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+
+<body>
+<header class="topbar">
+  <h2>📈 TradeMaster Pro</h2>
+  <span id="status">Connecting...</span>
 </header>
 
-<main>
-<div class="info">
-<div>
-<strong id="pair">BTCUSDT</strong>
-<h2 id="price">Loading...</h2>
-<span id="change">Binance Market Data</span>
-</div>
-<div id="ohlc">O: -- H: -- L: -- C: --</div>
-</div>
+<main class="container">
+  <section class="controls">
+    <select id="market">
+      <option value="spot">Binance Spot</option>
+      <option value="futures" selected>USDT-M Futures</option>
+    </select>
 
-<div class="panel">
-<div class="tools">
-<button onclick="addEMA(20)">EMA 20</button>
-<button onclick="addEMA(50)">EMA 50</button>
-<button onclick="addEMA(200)">EMA 200</button>
-<button onclick="clearEMA()">Clear EMA</button>
-</div>
-<div id="indicators" class="indicators"></div>
-</div>
+    <input id="symbol" value="BTCUSDT" placeholder="Symbol">
 
-<div class="panel">
-<div id="chart"></div>
-</div>
+    <select id="tf">
+      <option>1m</option>
+      <option>5m</option>
+      <option selected>15m</option>
+      <option>30m</option>
+      <option>1h</option>
+      <option>4h</option>
+      <option>1d</option>
+    </select>
 
-<div class="panel">
-<strong>RSI (14)</strong>
-<div id="rsi"></div>
-</div>
+    <button id="loadBtn">Load Chart</button>
+  </section>
 
-<footer>
-TradeMaster Pro | Binance Public Data | Analysis Only
-</footer>
+  <section class="pricebox">
+    <div>
+      <small id="pair">BTCUSDT</small>
+      <h2 id="price">--</h2>
+      <span id="change">--</span>
+    </div>
+    <div id="ohlc">O: -- H: -- L: -- C: --</div>
+  </section>
+
+  <section class="chartbox">
+    <h3 id="chartTitle">Price Chart</h3>
+    <div id="chart"></div>
+  </section>
+
+  <section class="indicators">
+    <h3>Indicators</h3>
+    <button data-ema="20">EMA 20</button>
+    <button data-ema="50">EMA 50</button>
+    <button data-ema="200">EMA 200</button>
+    <button id="clearEMA">Clear EMA</button>
+
+    <h3>RSI (14)</h3>
+    <div id="rsi"></div>
+  </section>
 </main>
 
-<script>
-const $ = id => document.getElementById(id);
-
-let candles = [];
-let emaSeries = {};
-let socket = null;
-let chart, rsiChart, candleSeries, rsiSeries;
-
-function init(){
- chart = LightweightCharts.createChart($("chart"),{
-  width:$("chart").clientWidth,
-  height:$("chart").clientHeight,
-  layout:{
-   background:{type:"solid",color:"#0b1220"},
-   textColor:"#aabbd0"
-  },
-  grid:{
-   vertLines:{color:"#1b2940"},
-   horzLines:{color:"#1b2940"}
-  },
-  timeScale:{timeVisible:true},
-  rightPriceScale:{borderColor:"#344762"}
- });
-
- candleSeries=chart.addSeries(
-  LightweightCharts.CandlestickSeries,
-  {
-   upColor:"#16c784",
-   downColor:"#ea3943",
-   borderUpColor:"#16c784",
-   borderDownColor:"#ea3943",
-   wickUpColor:"#16c784",
-   wickDownColor:"#ea3943"
-  }
- );
-
- rsiChart=LightweightCharts.createChart($("rsi"),{
-  width:$("rsi").clientWidth,
-  height:$("rsi").clientHeight,
-  layout:{
-   background:{type:"solid",color:"#0b1220"},
-   textColor:"#aabbd0"
-  },
-  grid:{
-   vertLines:{color:"#1b2940"},
-   horzLines:{color:"#1b2940"}
-  },
-  timeScale:{visible:false},
-  rightPriceScale:{
-   scaleMargins:{top:.1,bottom:.1}
-  }
- });
-
- rsiSeries=rsiChart.addSeries(
-  LightweightCharts.LineSeries,
-  {color:"#b18cff",lineWidth:2}
- );
-
- rsiSeries.createPriceLine({
-  price:70,color:"#ea3943",lineStyle:2
- });
-
- rsiSeries.createPriceLine({
-  price:30,color:"#16c784",lineStyle:2
- });
-
- new ResizeObserver(()=>{
-  chart.applyOptions({
-   width:$("chart").clientWidth,
-   height:$("chart").clientHeight
-  });
-  rsiChart.applyOptions({
-   width:$("rsi").clientWidth,
-   height:$("rsi").clientHeight
-  });
- }).observe($("chart"));
-
- chart.timeScale().subscribeVisibleLogicalRangeChange(range=>{
-  if(range) rsiChart.timeScale().setVisibleLogicalRange(range);
- });
-}
-
-function calculateEMA(values,period){
- if(values.length<period)return [];
- let k=2/(period+1);
- let avg=values.slice(0,period).reduce((a,b)=>a+b,0)/period;
- let out=[{index:period-1,value:avg}];
-
- for(let i=period;i<values.length;i++){
-  avg=values[i]*k+avg*(1-k);
-  out.push({index:i,value:avg});
- }
- return out;
-}
-
-function calculateRSI(values,period=14){
- if(values.length<=period)return [];
- let gain=0,loss=0;
-
- for(let i=1;i<=period;i++){
-  let d=values[i]-values[i-1];
-  gain+=Math.max(d,0);
-  loss+=Math.max(-d,0);
- }
-
- let ag=gain/period,al=loss/period;
- let out=[{
-  index:period,
-  value:al===0?100:100-100/(1+ag/al)
- }];
-
- for(let i=period+1;i<values.length;i++){
-  let d=values[i]-values[i-1];
-  ag=(ag*(period-1)+Math.max(d,0))/period;
-  al=(al*(period-1)+Math.max(-d,0))/period;
-  out.push({
-   index:i,
-   value:al===0?100:100-100/(1+ag/al)
-  });
- }
- return out;
-}
-
-function refreshIndicators(){
- let closes=candles.map(c=>c.close);
-
- for(let p in emaSeries){
-  let data=calculateEMA(closes,Number(p)).map(x=>({
-   time:candles[x.index].time,
-   value:x.value
-  }));
-  emaSeries[p].setData(data);
- }
-
- let rsi=calculateRSI(closes).map(x=>({
-  time:candles[x.index].time,
-  value:x.value
- }));
-
- rsiSeries.setData(rsi);
-}
-
-function addEMA(period){
- if(emaSeries[period])return;
-
- const colors=["#f6c85f","#65a9ff","#d58bff","#ff8c69","#69d6c5"];
-
- emaSeries[period]=chart.addSeries(
-  LightweightCharts.LineSeries,
-  {
-   color:colors[Object.keys(emaSeries).length%colors.length],
-   lineWidth:2,
-   title:"EMA "+period,
-   priceLineVisible:false
-  }
- );
-
- $("indicators").innerHTML+="<span>EMA "+period+"</span> ";
- refreshIndicators();
-}
-
-function clearEMA(){
- Object.values(emaSeries).forEach(s=>chart.removeSeries(s));
- emaSeries={};
- $("indicators").innerHTML="";
-}
-
-async function loadChart(){
- const symbol=$("symbol").value.trim().toUpperCase();
- const tf=$("tf").value;
- const market=$("market").value;
-
- if(!/^[A-Z0-9]{5,20}$/.test(symbol)){
-  alert("Invalid symbol");
-  return;
- }
-
- if(socket)socket.close();
-
- $("status").textContent="Loading...";
-
- let base=market==="spot"
-  ?"https://api.binance.com/api/v3/klines"
-  :"https://fapi.binance.com/fapi/v1/klines";
-
- try{
-  let response=await fetch(
-   base+"?symbol="+symbol+"&interval="+tf+"&limit=500"
-  );
-
-  if(!response.ok)throw new Error("Binance API error");
-
-  let data=await response.json();
-
-  candles=data.map(k=>({
-   time:Math.floor(k[0]/1000),
-   open:+k[1],
-   high:+k[2],
-   low:+k[3],
-   close:+k[4]
-  }));
-
-  $("pair").textContent=symbol;
-  candleSeries.setData(candles);
-  chart.timeScale().fitContent();
-
-  refreshIndicators();
-  updatePrice(candles[candles.length-1]);
-
-  connectLive(symbol,tf,market);
-
- }catch(e){
-  $("status").textContent="Error";
-  alert(e.message);
- }
-}
-
-function updatePrice(c){
- $("price").textContent=c.close.toLocaleString();
- $("ohlc").textContent=
-  `O: ${c.open} H: ${c.high} L: ${c.low} C: ${c.close}`;
-
- let change=((c.close-c.open)/c.open)*100;
- $("change").textContent=change.toFixed(2)+"%";
- $("change").style.color=change>=0?"#16c784":"#ea3943";
-}
-
-function connectLive(symbol,tf,market){
- let host=market==="spot"
-  ?"wss://stream.binance.com:9443/ws/"
-  :"wss://fstream.binance.com/ws/";
-
- socket=new WebSocket(
-  host+symbol.toLowerCase()+"@kline_"+tf
- );
-
- socket.onopen=()=> $("status").textContent="● LIVE";
-
- socket.onmessage=e=>{
-  let msg=JSON.parse(e.data);
-  if(!msg.k)return;
-
-  let k=msg.k;
-
-  let c={
-   time:Math.floor(k.t/1000),
-   open:+k.o,
-   high:+k.h,
-   low:+k.l,
-   close:+k.c
-  };
-
-  candleSeries.update(c);
-
-  let last=candles[candles.length-1];
-
-  if(last.time===c.time){
-   candles[candles.length-1]=c;
-  }else{
-   candles.push(c);
-  }
-
-  updatePrice(c);
-  refreshIndicators();
- };
-
- socket.onerror=()=> $("status").textContent="Connection error";
- socket.onclose=()=> $("status").textContent="Disconnected";
-}
-
-init();
-addEMA(20);
-addEMA(50);
-loadChart();
-</script>
 <script src="app.js"></script>
 </body>
 </html>
